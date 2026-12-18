@@ -24,7 +24,7 @@ Status Barにも補助表示として次の形式で表示します。
 
 `Codex S92 W80`　`Claude S44 W46`　`AG G0 3P0`
 
-数値は残量のパーセント（Status Barでは整数に丸めます）。S = Session、W = Weekly、G = Gemini Weekly、3P = Claude/GPT Weeklyです。
+数値は残量のパーセント（ExplorerとStatus Barでは整数に丸めます。四捨五入で、詳細のQuickPickは丸めません）。S = Session、W = Weekly、G = Gemini Weekly、3P = Claude/GPT Weeklyです。
 各Status Bar Itemをクリックしても同じ詳細を表示します。
 コマンドパレットの `AI Usage: Show Details` では3 Providerの詳細をまとめて確認できます。
 
