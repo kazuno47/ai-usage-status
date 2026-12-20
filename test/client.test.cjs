@@ -8,7 +8,7 @@ test('CLI arguments, missing binary, bad JSON and partial nonzero results', asyn
   childProcess.execFile = (command, args, options, callback) => {
     assert.equal(command, 'codexbar');
     assert.deepEqual(args, ['dashboard', '--identity', 'redacted']);
-    assert.equal(options.timeout, 45000);
+    assert.equal(options.timeout, undefined);
     queueMicrotask(() => callback(...response));
     return { kill() {} };
   };
@@ -29,7 +29,7 @@ test('a CLI that never exits fails at the deadline, is force-stopped, and does n
   const signals = [];
   let lateCallback, respond = false;
   childProcess.execFile = (_command, _args, options, callback) => {
-    assert.equal(options.timeout, 20);
+    assert.equal(options.timeout, undefined);
     if (respond) queueMicrotask(() => callback(null, '{"providers":[{"id":"codex","error":null,"windows":[]}]}'));
     else lateCallback = callback; // Never called before the deadline: the process ignores SIGTERM.
     return { kill(signal) { signals.push(signal); return true; } };
@@ -46,5 +46,42 @@ test('a CLI that never exits fails at the deadline, is force-stopped, and does n
     assert.equal((await next)[0].id, 'codex');
     client.dispose();
     assert.deepEqual(signals, ['SIGTERM', 'SIGKILL'], 'nothing is left to stop after a completed fetch');
+  } finally { childProcess.execFile = original; }
+});
+test('dispose during a fetch force-stops a CLI that ignores SIGTERM and clears the deadline', async () => {
+  const original = childProcess.execFile;
+  const signals = [];
+  let calls = 0, lateCallback;
+  childProcess.execFile = (_command, _args, options, callback) => {
+    calls++;
+    assert.equal(options.timeout, undefined);
+    lateCallback = callback; // Never called: the process ignores SIGTERM.
+    return { kill(signal) { signals.push(signal); return true; } };
+  };
+  try {
+    const client = new CodexBarClient(50, 10);
+    const pending = client.fetch();
+    client.dispose();
+    await assert.rejects(pending, e => e.kind === 'execution');
+    assert.deepEqual(signals, ['SIGTERM']);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+    client.dispose();
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+    lateCallback({killed:true}, '');
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+    await assert.rejects(client.fetch(), e => e.kind === 'execution');
+    assert.equal(calls, 1);
+
+    signals.length = 0;
+    const timedOut = new CodexBarClient(20, 10);
+    await assert.rejects(timedOut.fetch(), e => e.kind === 'execution');
+    assert.deepEqual(signals, ['SIGTERM']);
+    timedOut.dispose();
+    assert.deepEqual(signals, ['SIGTERM']);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
   } finally { childProcess.execFile = original; }
 });
