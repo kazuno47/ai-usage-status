@@ -1,0 +1,32 @@
+# PR ごとと、main への push ごとに、テストとビルドを動かす。配置はしない。秘密の値は使わない。
+# MAGI（Mixed AI Governance & Intelligence）の PR の審査は、このジョブ（test）の結果を読む。
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}     # 既定のブランチの run は、打ち切らない
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
