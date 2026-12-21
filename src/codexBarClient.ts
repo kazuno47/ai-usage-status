@@ -8,35 +8,45 @@ export class UsageError extends Error {
   }
 }
 export class CodexBarClient {
-  private child?: ChildProcess;
+  private cancel?: () => void;
+  private disposed = false;
   constructor(private readonly timeoutMs = 45_000, private readonly killGraceMs = 2_000) {}
   fetch(): Promise<ProviderUsage[]> {
+    if (this.disposed) return Promise.reject(new UsageError('execution'));
     return new Promise((resolve, reject) => {
       let settled = false;
-      // execFile's timeout only sends SIGTERM and calls back after the process has exited. A CLI that ignores
-      // the signal would leave this promise pending forever and block every later refresh, so the deadline is
-      // enforced here: fail the fetch, then force the process to stop.
-      const deadline = setTimeout(() => {
+      const stop = (target: ChildProcess): void => {
+        target.kill('SIGTERM');
+        setTimeout(() => { target.kill('SIGKILL'); }, this.killGraceMs).unref();
+      };
+      const cancel = (): void => {
         settle(() => reject(new UsageError('execution')));
-        child.kill('SIGTERM');
-        setTimeout(() => { child.kill('SIGKILL'); }, this.killGraceMs).unref();
-      }, this.timeoutMs);
+        stop(child);
+      };
+      // Do not pass execFile's timeout option: it only sends SIGTERM, waits for exit, and cannot be
+      // cancelled on dispose. Deadline and disposal share this timer + force-stop path instead.
+      const deadline = setTimeout(cancel, this.timeoutMs);
       const settle = (finish: () => void): void => {
-        if (settled) return; // A callback that arrives after the deadline is ignored.
+        if (settled) return; // A callback that arrives after the deadline or disposal is ignored.
         settled = true;
         clearTimeout(deadline);
-        if (this.child === child) this.child = undefined;
+        if (this.cancel === cancel) this.cancel = undefined;
         finish();
       };
-      const child = execFile('codexbar', ['dashboard', '--identity', 'redacted'], { timeout: this.timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (error, stdout) => settle(() => {
+      const child = execFile('codexbar', ['dashboard', '--identity', 'redacted'], { maxBuffer: 4 * 1024 * 1024, encoding: 'utf8', windowsHide: true }, (error, stdout) => settle(() => {
         // Some dashboards can return usable per-provider data with a nonzero exit.
         if (error && (error.code === 'ENOENT' || error.killed || !stdout.trim())) {
           reject(new UsageError(error.code === 'ENOENT' ? 'missing' : 'execution')); return;
         }
         try { resolve(parseUsage(stdout)); } catch { reject(new UsageError(error ? 'execution' : 'json')); }
       }));
-      this.child = child;
+      if (!settled) this.cancel = cancel;
     });
   }
-  dispose(): void { this.child?.kill(); }
+  dispose(): void {
+    this.disposed = true;
+    const cancel = this.cancel;
+    this.cancel = undefined;
+    cancel?.();
+  }
 }
